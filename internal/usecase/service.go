@@ -3,6 +3,7 @@ package usecase
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"Aicon-assignment/internal/domain/entity"
 	domainErrors "Aicon-assignment/internal/domain/errors"
@@ -12,6 +13,7 @@ type ItemUsecase interface {
 	GetAllItems(ctx context.Context) ([]*entity.Item, error)
 	GetItemByID(ctx context.Context, id int64) (*entity.Item, error)
 	CreateItem(ctx context.Context, input CreateItemInput) (*entity.Item, error)
+	UpdateItem(ctx context.Context, id int64, input UpdateItemInput) (*entity.Item, error)
 	DeleteItem(ctx context.Context, id int64) error
 	GetCategorySummary(ctx context.Context) (*CategorySummary, error)
 }
@@ -22,6 +24,13 @@ type CreateItemInput struct {
 	Brand         string `json:"brand"`
 	PurchasePrice int    `json:"purchase_price"`
 	PurchaseDate  string `json:"purchase_date"`
+}
+
+// UpdateItemInput は PATCH 用の部分更新入力（指定されたフィールドのみ更新）
+type UpdateItemInput struct {
+	Name          *string `json:"name,omitempty"`
+	Brand         *string `json:"brand,omitempty"`
+	PurchasePrice *int    `json:"purchase_price,omitempty"`
 }
 
 type CategorySummary struct {
@@ -83,6 +92,61 @@ func (u *itemUsecase) CreateItem(ctx context.Context, input CreateItemInput) (*e
 	}
 
 	return createdItem, nil
+}
+
+func (u *itemUsecase) UpdateItem(ctx context.Context, id int64, input UpdateItemInput) (*entity.Item, error) {
+	if id <= 0 {
+		return nil, domainErrors.ErrInvalidInput
+	}
+
+	// 1つ以上の更新フィールドが指定されているか
+	if input.Name == nil && input.Brand == nil && input.PurchasePrice == nil {
+		return nil, fmt.Errorf("%w: at least one of name, brand, purchase_price must be provided", domainErrors.ErrInvalidInput)
+	}
+
+	existingItem, err := u.itemRepo.FindByID(ctx, id)
+	if err != nil {
+		if domainErrors.IsNotFoundError(err) {
+			return nil, domainErrors.ErrItemNotFound
+		}
+		return nil, fmt.Errorf("failed to retrieve item: %w", err)
+	}
+
+	// 既存値とマージし、更新対象フィールドのみバリデーション
+	updatedItem := *existingItem
+	if input.Name != nil {
+		name := strings.TrimSpace(*input.Name)
+		if name == "" {
+			return nil, fmt.Errorf("%w: name cannot be empty", domainErrors.ErrInvalidInput)
+		}
+		if len(name) > 100 {
+			return nil, fmt.Errorf("%w: name must be 100 characters or less", domainErrors.ErrInvalidInput)
+		}
+		updatedItem.Name = name
+	}
+	if input.Brand != nil {
+		brand := strings.TrimSpace(*input.Brand)
+		if brand == "" {
+			return nil, fmt.Errorf("%w: brand cannot be empty", domainErrors.ErrInvalidInput)
+		}
+		if len(brand) > 100 {
+			return nil, fmt.Errorf("%w: brand must be 100 characters or less", domainErrors.ErrInvalidInput)
+		}
+		updatedItem.Brand = brand
+	}
+	if input.PurchasePrice != nil {
+		if *input.PurchasePrice < 0 {
+			return nil, fmt.Errorf("%w: purchase_price must be 0 or greater", domainErrors.ErrInvalidInput)
+		}
+		updatedItem.PurchasePrice = *input.PurchasePrice
+	}
+
+	result, err := u.itemRepo.Update(ctx, &updatedItem)
+	if err != nil {
+		return nil, fmt.Errorf("failed to update item: %w", err)
+	}
+
+	return result, nil
 }
 
 func (u *itemUsecase) DeleteItem(ctx context.Context, id int64) error {
