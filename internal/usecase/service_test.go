@@ -43,6 +43,14 @@ func (m *MockItemRepository) Delete(ctx context.Context, id int64) error {
 	return args.Error(0)
 }
 
+func (m *MockItemRepository) Update(ctx context.Context, item *entity.Item) (*entity.Item, error) {
+	args := m.Called(ctx, item)
+	if args.Get(0) == nil {
+		return nil, args.Error(1)
+	}
+	return args.Get(0).(*entity.Item), args.Error(1)
+}
+
 func (m *MockItemRepository) GetSummaryByCategory(ctx context.Context) (map[string]int, error) {
 	args := m.Called(ctx)
 	if args.Get(0) == nil {
@@ -288,6 +296,239 @@ func TestItemUsecase_CreateItem(t *testing.T) {
 			mockRepo.AssertExpectations(t)
 		})
 	}
+}
+
+func TestItemUsecase_UpdateItem(t *testing.T) {
+	updatedName := "更新後の名前"
+	updatedBrand := "更新後のブランド"
+	updatedPrice := 2000000
+
+	tests := []struct {
+		name        string
+		id          int64
+		input       UpdateItemInput
+		setupMock   func(*MockItemRepository)
+		expectError bool
+		expectedErr error
+		validate    func(*testing.T, *entity.Item)
+	}{
+		{
+			name: "正常系: name のみ更新",
+			id:   1,
+			input: UpdateItemInput{
+				Name: &updatedName,
+			},
+			setupMock: func(mockRepo *MockItemRepository) {
+				existingItem, _ := entity.NewItem("時計1", "時計", "ROLEX", 1000000, "2023-01-01")
+				existingItem.ID = 1
+				updatedItem, _ := entity.NewItem("更新後の名前", "時計", "ROLEX", 1000000, "2023-01-01")
+				updatedItem.ID = 1
+				updatedItem.CreatedAt = existingItem.CreatedAt
+				mockRepo.On("FindByID", mock.Anything, int64(1)).Return(existingItem, nil)
+				mockRepo.On("Update", mock.Anything, mock.AnythingOfType("*entity.Item")).Return(updatedItem, nil)
+			},
+			expectError: false,
+			validate: func(t *testing.T, item *entity.Item) {
+				assert.Equal(t, "更新後の名前", item.Name)
+				assert.Equal(t, "ROLEX", item.Brand)
+				assert.Equal(t, 1000000, item.PurchasePrice)
+			},
+		},
+		{
+			name: "正常系: brand のみ更新",
+			id:   1,
+			input: UpdateItemInput{
+				Brand: &updatedBrand,
+			},
+			setupMock: func(mockRepo *MockItemRepository) {
+				existingItem, _ := entity.NewItem("時計1", "時計", "ROLEX", 1000000, "2023-01-01")
+				existingItem.ID = 1
+				updatedItem, _ := entity.NewItem("時計1", "時計", "更新後のブランド", 1000000, "2023-01-01")
+				updatedItem.ID = 1
+				updatedItem.CreatedAt = existingItem.CreatedAt
+				mockRepo.On("FindByID", mock.Anything, int64(1)).Return(existingItem, nil)
+				mockRepo.On("Update", mock.Anything, mock.AnythingOfType("*entity.Item")).Return(updatedItem, nil)
+			},
+			expectError: false,
+			validate: func(t *testing.T, item *entity.Item) {
+				assert.Equal(t, "時計1", item.Name)
+				assert.Equal(t, "更新後のブランド", item.Brand)
+				assert.Equal(t, 1000000, item.PurchasePrice)
+			},
+		},
+		{
+			name: "正常系: purchase_price のみ更新",
+			id:   1,
+			input: UpdateItemInput{
+				PurchasePrice: &updatedPrice,
+			},
+			setupMock: func(mockRepo *MockItemRepository) {
+				existingItem, _ := entity.NewItem("時計1", "時計", "ROLEX", 1000000, "2023-01-01")
+				existingItem.ID = 1
+				updatedItem, _ := entity.NewItem("時計1", "時計", "ROLEX", 2000000, "2023-01-01")
+				updatedItem.ID = 1
+				updatedItem.CreatedAt = existingItem.CreatedAt
+				mockRepo.On("FindByID", mock.Anything, int64(1)).Return(existingItem, nil)
+				mockRepo.On("Update", mock.Anything, mock.AnythingOfType("*entity.Item")).Return(updatedItem, nil)
+			},
+			expectError: false,
+			validate: func(t *testing.T, item *entity.Item) {
+				assert.Equal(t, "時計1", item.Name)
+				assert.Equal(t, "ROLEX", item.Brand)
+				assert.Equal(t, 2000000, item.PurchasePrice)
+			},
+		},
+		{
+			name: "正常系: 複数フィールドを更新",
+			id:   1,
+			input: UpdateItemInput{
+				Name:          &updatedName,
+				Brand:         &updatedBrand,
+				PurchasePrice: &updatedPrice,
+			},
+			setupMock: func(mockRepo *MockItemRepository) {
+				existingItem, _ := entity.NewItem("時計1", "時計", "ROLEX", 1000000, "2023-01-01")
+				existingItem.ID = 1
+				updatedItem, _ := entity.NewItem("更新後の名前", "時計", "更新後のブランド", 2000000, "2023-01-01")
+				updatedItem.ID = 1
+				updatedItem.CreatedAt = existingItem.CreatedAt
+				mockRepo.On("FindByID", mock.Anything, int64(1)).Return(existingItem, nil)
+				mockRepo.On("Update", mock.Anything, mock.AnythingOfType("*entity.Item")).Return(updatedItem, nil)
+			},
+			expectError: false,
+			validate: func(t *testing.T, item *entity.Item) {
+				assert.Equal(t, "更新後の名前", item.Name)
+				assert.Equal(t, "更新後のブランド", item.Brand)
+				assert.Equal(t, 2000000, item.PurchasePrice)
+				assert.Equal(t, "時計", item.Category)
+				assert.Equal(t, "2023-01-01", item.PurchaseDate)
+			},
+		},
+		{
+			name: "異常系: 更新フィールドが1つも指定されていない",
+			id:   1,
+			input: UpdateItemInput{},
+			setupMock: func(mockRepo *MockItemRepository) {
+				// FindByIDは呼ばれない
+			},
+			expectError: true,
+			expectedErr: domainErrors.ErrInvalidInput,
+		},
+		{
+			name: "異常系: 存在しないアイテム",
+			id:   999,
+			input: UpdateItemInput{
+				Name: &updatedName,
+			},
+			setupMock: func(mockRepo *MockItemRepository) {
+				mockRepo.On("FindByID", mock.Anything, int64(999)).Return((*entity.Item)(nil), domainErrors.ErrItemNotFound)
+			},
+			expectError: true,
+			expectedErr: domainErrors.ErrItemNotFound,
+		},
+		{
+			name: "異常系: 無効なID（0以下）",
+			id:   0,
+			input: UpdateItemInput{
+				Name: &updatedName,
+			},
+			setupMock: func(mockRepo *MockItemRepository) {
+				// FindByIDは呼ばれない
+			},
+			expectError: true,
+			expectedErr: domainErrors.ErrInvalidInput,
+		},
+		{
+			name: "異常系: 無効な入力（name が空）",
+			id:   1,
+			input: UpdateItemInput{
+				Name: strPtr(""),
+			},
+			setupMock: func(mockRepo *MockItemRepository) {
+				existingItem, _ := entity.NewItem("時計1", "時計", "ROLEX", 1000000, "2023-01-01")
+				existingItem.ID = 1
+				mockRepo.On("FindByID", mock.Anything, int64(1)).Return(existingItem, nil)
+				// Updateは呼ばれない
+			},
+			expectError: true,
+			expectedErr: domainErrors.ErrInvalidInput,
+		},
+		{
+			name: "異常系: 無効な入力（purchase_price が負）",
+			id:   1,
+			input: UpdateItemInput{
+				PurchasePrice: intPtr(-1),
+			},
+			setupMock: func(mockRepo *MockItemRepository) {
+				existingItem, _ := entity.NewItem("時計1", "時計", "ROLEX", 1000000, "2023-01-01")
+				existingItem.ID = 1
+				mockRepo.On("FindByID", mock.Anything, int64(1)).Return(existingItem, nil)
+				// Updateは呼ばれない
+			},
+			expectError: true,
+			expectedErr: domainErrors.ErrInvalidInput,
+		},
+		{
+			name: "異常系: FindByIDでデータベースエラー",
+			id:   1,
+			input: UpdateItemInput{
+				Name: &updatedName,
+			},
+			setupMock: func(mockRepo *MockItemRepository) {
+				mockRepo.On("FindByID", mock.Anything, int64(1)).Return((*entity.Item)(nil), domainErrors.ErrDatabaseError)
+			},
+			expectError: true,
+		},
+		{
+			name: "異常系: Updateでデータベースエラー",
+			id:   1,
+			input: UpdateItemInput{
+				Name: &updatedName,
+			},
+			setupMock: func(mockRepo *MockItemRepository) {
+				existingItem, _ := entity.NewItem("時計1", "時計", "ROLEX", 1000000, "2023-01-01")
+				existingItem.ID = 1
+				mockRepo.On("FindByID", mock.Anything, int64(1)).Return(existingItem, nil)
+				mockRepo.On("Update", mock.Anything, mock.AnythingOfType("*entity.Item")).Return((*entity.Item)(nil), domainErrors.ErrDatabaseError)
+			},
+			expectError: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			mockRepo := new(MockItemRepository)
+			tt.setupMock(mockRepo)
+			usecase := NewItemUsecase(mockRepo)
+
+			ctx := context.Background()
+			item, err := usecase.UpdateItem(ctx, tt.id, tt.input)
+
+			if tt.expectError {
+				assert.Error(t, err)
+				if tt.expectedErr != nil {
+					assert.ErrorIs(t, err, tt.expectedErr)
+				}
+				assert.Nil(t, item)
+			} else {
+				assert.NoError(t, err)
+				assert.NotNil(t, item)
+				if tt.validate != nil {
+					tt.validate(t, item)
+				}
+			}
+
+			mockRepo.AssertExpectations(t)
+		})
+	}
+}
+
+func strPtr(s string) *string {
+	return &s
+}
+
+func intPtr(i int) *int {
+	return &i
 }
 
 func TestItemUsecase_DeleteItem(t *testing.T) {
